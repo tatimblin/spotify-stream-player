@@ -4,11 +4,14 @@ import { defineConfig } from "vite";
 export default defineConfig({
   build: {
     lib: {
-      name: "SpotifyPlayer",
-      entry: path.resolve(__dirname, "src/main.ts"),
+      // index: the <spotify-player> element. stream: the same stream with no
+      // element or styles, for a page that draws the track its own way.
+      entry: {
+        index: path.resolve(__dirname, "src/main.ts"),
+        stream: path.resolve(__dirname, "src/stream.ts"),
+      },
       formats: ["es", "cjs"],
-      fileName: (format) => `index.${format}.js`,
-      
-    }
-  }
-})
+      fileName: (format, name) => `${name}.${format}.js`,
+    },
+  },
+});

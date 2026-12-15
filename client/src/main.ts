@@ -1,27 +1,13 @@
 import Reactive from "./reactive";
 import Details from "./details";
-import type { TrackInterface, Cover } from "./details";
+import type { TrackInterface } from "./details";
 import Progress from "./progress";
 import type { ProgressInterface } from "./progress";
 import SkeletonDetails from "./skeleton-details";
 import SkeletonProgress from "./skeleton-progress";
 import styles from "./styles.css?inline";
+import { stream, type NowPlaying } from "./stream";
 
-interface Response {
-  track: string,
-  url: string,
-  album: string,
-  albumUrl: string,
-  cover?: string,
-  covers?: Cover[],
-  artists: string,
-  artistUrl: string,
-  progress: number,
-  duration: number,
-  playing: boolean,
-  time: string,
-  destroy: boolean,
-}
 
 // One CSSStyleSheet shared by every <spotify-player> instance on the page.
 let sheet: CSSStyleSheet | undefined;
@@ -48,10 +34,8 @@ export default class SpotifyPlayer extends HTMLElement {
   #lastTime = "";
   #lastValue = -1;
   #lastPercent = "";
-  #eventSource?: EventSource;
+  #stream?: { close(): void };
   #onVisibilityChange?: () => void;
-  #idleTimeout?: number;
-  #idleTimeoutDuration = 30 * 60 * 1000; // 30 minutes
   #resizeObserver?: ResizeObserver;
   // Pristine innerHTML of each marquee-eligible line, captured before we wrap it
   // in a scrolling track so #setupMarquee() can restore it and stay idempotent.
@@ -81,7 +65,6 @@ export default class SpotifyPlayer extends HTMLElement {
     this.#renderSkeleton();
     this.#subscribe();
     this.#setupVisibilityHandling();
-    this.#startIdleTimer();
 
     // Keep the art's `sizes` in sync with its rendered width so the browser
     // re-picks the best srcset candidate when the layout changes.
@@ -388,83 +371,62 @@ export default class SpotifyPlayer extends HTMLElement {
 
     this.#cleanup();
 
-    this.#eventSource = new EventSource(this.src);
+    // The stream closes itself after 30 minutes with no message.
+    this.#stream = stream(this.src, {
+      onState: (s) => this.#onState(s),
+      onError: (error) => console.error('EventSource error:', error),
+      onIdle: () => this.#cleanup(),
+    });
+  }
 
-    this.#eventSource.onerror = (error) => {
-      console.error('EventSource error:', error);
-    };
-
-    this.#eventSource.onmessage = (event: MessageEvent) => {
-      this.#resetIdleTimer();
-
-      if (!event.data || event.data.trim() === '') {
-        console.warn('Received empty data from server');
-        return;
-      }
-
-      let data: Response;
-      try {
-        data = JSON.parse(event.data) as Response;
-      } catch (error) {
-        console.error('Failed to parse JSON:', error);
-        console.error('Raw data:', event.data);
-        return;
-      }
-
-      if (!this.#hasReceivedData) {
-        this.#hasReceivedData = true;
-        this.render(this.#details, this.#progress);
-      }
-
-      this.#details.set({
-        track: data.track,
-        url: data.url,
-        album: data.album,
-        albumUrl: data.albumUrl,
-        artists: data.artists,
-        artistUrl: data.artistUrl,
-        cover: data.cover,
-        covers: data.covers,
-      });
-
-      // #details.set re-renders the <img> on every track change (not just the
-      // first), so re-extract the tint color + re-fit the srcset target against
-      // the new image each time. Deferred a frame so the new <img> is in the DOM.
-      requestAnimationFrame(() => {
-        this.#extractCoverColor();
-        this.#updateArtSizes();
-        this.#setupMarquee();
-      });
-
-      this.#progress.set({
-        progress: data.progress,
-        duration: data.duration,
-        isPlaying: data.playing,
-      });
-
-      // Anchor progress to WHEN the server measured it (data.time, Spotify's
-      // timestamp), not when this client received it. The broker replays its
-      // cached last-event to every new connection, so a page reload mid-song
-      // gets a `progress` that was captured when the song started — using the
-      // receipt time would restart the bar near 0. Deriving #start from the
-      // server epoch means `now - #start` yields the real elapsed time.
-      // Falls back to receipt-time anchoring if the timestamp is unparseable.
-      const now = new Date().getTime();
-      const measuredAt = data.time ? new Date(data.time).getTime() : NaN;
-      this.#start = Number.isNaN(measuredAt) ? now - data.progress : measuredAt - data.progress;
-      this.#playing = Boolean(data.playing && !data.destroy);
-      this.#duration = data.duration;
-
-      // The progress template just re-rendered the bar and the elapsed text, so
-      // the clock's change-detection starts over.
-      this.#lastTime = "";
-      this.#lastValue = -1;
-      this.#lastPercent = "";
-
-      this.#clearTimer();
-      this.#announce(this.#playing && this.#elapsed() <= this.#duration);
-      this.#startClock();
+  #onState(data: NowPlaying) {
+    if (!this.#hasReceivedData) {
+      this.#hasReceivedData = true;
+      this.render(this.#details, this.#progress);
     }
+
+    this.#details.set({
+      track: data.track,
+      url: data.url,
+      album: data.album,
+      albumUrl: data.albumUrl,
+      artists: data.artists,
+      artistUrl: data.artistUrl,
+      cover: data.cover,
+      covers: data.covers,
+    });
+
+    // #details.set re-renders the <img> on every track change (not just the
+    // first), so re-extract the tint color + re-fit the srcset target against
+    // the new image each time. Deferred a frame so the new <img> is in the DOM.
+    requestAnimationFrame(() => {
+      this.#extractCoverColor();
+      this.#updateArtSizes();
+      this.#setupMarquee();
+    });
+
+    this.#progress.set({
+      progress: data.progress,
+      duration: data.duration,
+      isPlaying: data.playing,
+    });
+
+    // Anchored to when the server measured the position (stream.ts `at`),
+    // not when it arrived, so a state sent a while after it was read still
+    // puts the bar where the track is.
+    this.#start = data.at - data.progress;
+    this.#playing = data.playing;
+    this.#duration = data.duration;
+
+    // The progress template just re-rendered the bar and the elapsed text, so
+    // the clock's change-detection starts over.
+    this.#lastTime = "";
+    this.#lastValue = -1;
+    this.#lastPercent = "";
+
+    this.#clearTimer();
+    this.#announce(this.#playing && this.#elapsed() <= this.#duration);
+    this.#startClock();
   }
 
   #elapsed(): number {
@@ -552,29 +514,9 @@ export default class SpotifyPlayer extends HTMLElement {
     document.addEventListener('visibilitychange', this.#onVisibilityChange);
   }
 
-  #startIdleTimer() {
-    this.#idleTimeout = window.setTimeout(() => {
-      this.#cleanup();
-    }, this.#idleTimeoutDuration);
-  }
-
-  #resetIdleTimer() {
-    if (this.#idleTimeout) {
-      window.clearTimeout(this.#idleTimeout);
-    }
-    this.#startIdleTimer();
-  }
-
   #cleanup() {
-    if (this.#eventSource) {
-      this.#eventSource.close();
-      this.#eventSource = undefined;
-    }
-
-    if (this.#idleTimeout) {
-      window.clearTimeout(this.#idleTimeout);
-      this.#idleTimeout = undefined;
-    }
+    this.#stream?.close();
+    this.#stream = undefined;
 
     this.#hasReceivedData = false;
     this.#playing = false;

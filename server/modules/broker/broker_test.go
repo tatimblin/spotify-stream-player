@@ -124,3 +124,44 @@ func TestDisallowedOriginIsRejected(t *testing.T) {
 		t.Fatal("a rejected origin must not register as a client")
 	}
 }
+
+// A first client after a quiet spell gets no replay of the old state (it may
+// be minutes stale) and wakes the poller; a client joining while others listen
+// gets the current state at once.
+func TestFirstClientWakesPollerInsteadOfReplay(t *testing.T) {
+	broker := NewBroker(nil)
+	broker.Notify([]byte("old"))
+	waitFor(t, "the event to be kept", func() bool { return len(broker.Notifier) == 0 })
+
+	first := broker.AddClient()
+	defer broker.RemoveClient(first)
+	select {
+	case <-broker.Wake:
+	case <-time.After(settle):
+		t.Fatal("first client did not wake the poller")
+	}
+	select {
+	case m := <-first:
+		t.Fatalf("first client was replayed %q", m)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	broker.Notify([]byte("fresh"))
+	if m := <-first; string(m) != "fresh" {
+		t.Fatalf("first client got %q", m)
+	}
+
+	second := broker.AddClient()
+	defer broker.RemoveClient(second)
+	select {
+	case m := <-second:
+		if string(m) != "fresh" {
+			t.Fatalf("second client got %q", m)
+		}
+	case <-time.After(settle):
+		t.Fatal("second client was not sent the current state")
+	}
+	if len(broker.Wake) != 0 {
+		t.Fatal("second client woke the poller")
+	}
+}

@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist/types"
+  },
+  "include": ["src/main.ts", "src/stream.ts", "src/vite-env.d.ts"],
+  "exclude": ["src/**/*.test.ts"]
+}
