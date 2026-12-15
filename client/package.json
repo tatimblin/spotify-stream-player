@@ -19,20 +19,31 @@
   },
   "main": "./dist/index.cjs.js",
   "module": "./dist/index.es.js",
+  "types": "./dist/types/main.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/types/main.d.ts",
       "require": "./dist/index.cjs.js",
       "import": "./dist/index.es.js"
+    },
+    "./stream": {
+      "types": "./dist/types/stream.d.ts",
+      "require": "./dist/stream.cjs.js",
+      "import": "./dist/stream.es.js"
     }
   },
   "files": [
     "./dist/index.cjs.js",
-    "./dist/index.es.js"
+    "./dist/index.es.js",
+    "./dist/stream.cjs.js",
+    "./dist/stream.es.js",
+    "./dist/types"
   ],
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && tsc -p tsconfig.types.json",
+    "test": "node --test src/*.test.ts",
     "preview": "vite preview",
     "postversion": "git add package.json && git commit -m $npm_package_version && git tag $npm_package_version HEAD && git push && git push --tags"
   },

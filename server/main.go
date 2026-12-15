@@ -43,7 +43,14 @@ func main() {
 
 	go func() {
 		for {
-			time.Sleep(pollingRate)
+			// A first client joining wakes the loop early, and is sent the
+			// reading even if it hasn't changed (it was sent no replay).
+			fresh := false
+			select {
+			case <-time.After(pollingRate):
+			case <-broker.Wake:
+				fresh = true
+			}
 			updatePollingRate(&pollingRate, state.Playing)
 
 			if !broker.IsListening() {
@@ -56,7 +63,7 @@ func main() {
 				continue
 			}
 
-			if !player.DetectStateChange(&newState) {
+			if !player.DetectStateChange(&newState) && !fresh {
 				// Skip; No change detected
 				continue
 			}

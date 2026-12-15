@@ -14,7 +14,10 @@ import (
 const clientBuffer = 4
 
 type Broker struct {
-	Notifier       chan []byte
+	Notifier chan []byte
+	// Wake gets a signal when the first client joins a broker that had none,
+	// so the poller can read Spotify at once instead of after its sleep.
+	Wake           chan struct{}
 	listening      atomic.Bool
 	newClients     chan chan []byte
 	closingClients chan chan []byte
@@ -27,6 +30,7 @@ func NewBroker(allowedOrigins map[string]bool) (broker *Broker) {
 	// Instantiate a broker
 	broker = &Broker{
 		Notifier:       make(chan []byte, 1),
+		Wake:           make(chan struct{}, 1),
 		newClients:     make(chan chan []byte),
 		closingClients: make(chan chan []byte),
 		clients:        make(map[chan []byte]bool),
@@ -106,13 +110,22 @@ func (broker *Broker) listen() {
 				}
 			}
 		case s := <-broker.newClients:
+			// Nobody was listening, so nothing was polled and lastEvent may be
+			// long out of date (another song, or one that ended). Don't replay
+			// it: wake the poller, which sends this client a fresh reading.
+			// While others listen it's current, so a joining client gets it.
+			wasListening := len(broker.clients) > 0
 			broker.clients[s] = true
-			// Only send lastEvent if it's not empty. The channel was just made
-			// and is buffered, so this send cannot block.
-			if len(broker.lastEvent) > 0 {
-				s <- broker.lastEvent
-			}
 			broker.listening.Store(true)
+			if wasListening && len(broker.lastEvent) > 0 {
+				// The channel was just made and is buffered: this can't block.
+				s <- broker.lastEvent
+			} else if !wasListening {
+				select {
+				case broker.Wake <- struct{}{}:
+				default:
+				}
+			}
 			log.Printf("Client added. %d registered clients", len(broker.clients))
 		case s := <-broker.closingClients:
 			// A handler can report the same client twice (context cancelled and

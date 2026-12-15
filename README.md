@@ -206,6 +206,31 @@ add new elements or change the nesting.
 </html>
 ```
 
+##### Drawing it yourself
+
+To show the track your own way (a chat card, a status line), import the
+stream alone. It defines no element and has no styles:
+
+```js
+import { stream, elapsed } from "@tristimb/spotify-stream-player/stream";
+
+const live = stream("https://your-server/", {
+  onState: (s) => draw(s.track, s.artists, elapsed(s), s.duration, s.playing),
+  timeoutMs: 6000,               // no state by then: give up
+  onTimeout: () => removeCard(),
+});
+// later: live.close();
+```
+
+Each state is `{ track, url, album, albumUrl, artists, artistUrl, cover,
+covers, playing, progress, duration, at }`, where `progress` is as of `at`
+(epoch ms). `elapsed(s)` moves it on to now, and `ended(s)` says the track has
+run out and the next state is due. The stream closes after 30 quiet minutes
+(`idleMs`, `onIdle`).
+
+The first visitor to an idle server gets a fresh reading from Spotify, not the
+last one the server saw, so a card never starts from a stale track.
+
 ##### Examples
 - [Vite 5](https://github.com/tatimblin/spotify-stream-player/blob/main/client/index.html)
 - [Vue 2](https://github.com/tatimblin/whois.timblin.io/blob/60f9cc66363fa6f808dfb687637f45456f0ec360/src/components/MusicPlayer.vue)

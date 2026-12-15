@@ -19,5 +19,6 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "demo.ts"]
+  "include": ["src", "demo.ts"],
+  "exclude": ["src/**/*.test.ts"]
 }
