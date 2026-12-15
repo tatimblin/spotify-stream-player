@@ -295,8 +295,19 @@
 		var(--ssp-skeleton) 75%
 	);
 	background-size: 200% 100%;
-	animation: ssp-skeleton 1.5s infinite;
+	/* Three sweeps, then hold still: a skeleton that stays up (nothing playing)
+	   must not restyle the page forever. A host-paused player holds it too. */
+	animation: ssp-skeleton 1.5s 3;
 	border-radius: 4px;
+}
+
+:host([paused]) .skeleton .art,
+:host([paused]) .skeleton .title,
+:host([paused]) .skeleton .artist,
+:host([paused]) .skeleton .album-text,
+:host([paused]) .skeleton .progress-bar,
+:host([paused]) .skeleton .timestamp {
+	animation-play-state: paused;
 }
 
 .skeleton .title {
